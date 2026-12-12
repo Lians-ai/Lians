@@ -28,6 +28,7 @@ import asyncio
 import logging
 import math
 import os as _os
+from functools import lru_cache
 from datetime import datetime, timezone as _tz
 from typing import Any, Optional
 from uuid import UUID
@@ -339,13 +340,55 @@ def _utc(dt: datetime) -> datetime:
 
 # ── Change 3: deterministic keyed supersession ────────────────────────────────
 
-def _is_full_structured_match(old_meta: dict, new_meta: dict) -> bool:
-    """True when both memories share the same complete structured key set.
+@lru_cache(maxsize=8)
+def _canonical_key_aliases(adapter) -> dict[str, str]:
+    """Map every structured-key alias to its canonical key for one adapter.
 
-    Values are normalized via the domain adapter so AAPL == Apple == US0378331005.
+    A structured key can be its own alias (finance lists both ``ticker`` and
+    ``isin`` as structured keys). Ranking by alias breadth, with a lexical
+    tie-break, keeps the winner stable across processes: ``isin`` resolves to
+    ``ticker``, not to itself, regardless of frozenset iteration order.
     """
-    old_s = _norm_meta(old_meta)
-    new_s = _norm_meta(new_meta)
+    ranked = sorted(
+        adapter.structured_keys,
+        key=lambda key: (-len(adapter.key_aliases(key)), key),
+    )
+    aliases: dict[str, str] = {}
+    for canonical in ranked:
+        for alias in adapter.key_aliases(canonical):
+            aliases.setdefault(alias, canonical)
+    return aliases
+
+
+def _canonical_structured(meta: dict) -> dict[str, str]:
+    """Normalize structured keys and values to the adapter's canonical key set.
+
+    Different sources describe the same fact with different field names (finance:
+    ``ticker`` vs ``isin``, ``metric`` vs ``field``). Collapsing aliases before
+    comparison lets the keyed fast path recognize a revision of the same
+    entity+attribute even when the wording and the identifier representation
+    both change.
+    """
+    from .adapters import get_adapter
+    adapter = get_adapter()
+    aliases = _canonical_key_aliases(adapter)
+    canonical_keys = adapter.structured_keys
+    out: dict[str, str] = {}
+    for key, value in (meta or {}).items():
+        canonical = aliases.get(key, key)
+        if canonical in canonical_keys:
+            out[canonical] = adapter.normalize(canonical, str(value))
+    return out
+
+
+def _is_full_structured_match(old_meta: dict, new_meta: dict) -> bool:
+    """True when both memories share the same complete canonical key set.
+
+    Keys are collapsed through the adapter's aliases and values are normalized,
+    so AAPL == Apple == US0378331005 and metric == field.
+    """
+    old_s = _canonical_structured(old_meta)
+    new_s = _canonical_structured(new_meta)
     return bool(old_s) and old_s == new_s
 
 
