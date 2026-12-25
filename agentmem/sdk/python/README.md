@@ -5,6 +5,8 @@
 </p>
 
 # Lians for Python
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-lians-ai-lians-c69f1792/badge.svg)](https://www.tensorblock.co/mcp/servers/github-lians-ai-lians-c69f1792)
+
 
 **Local-first memory for AI agents.** Remember useful facts, recall relevant
 context in later sessions, and keep that memory independent of the model
